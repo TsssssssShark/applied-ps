@@ -1,0 +1,243 @@
+---
+title: "Econometrics Applied Problem Set"
+author: "Group 12"
+format: html
+editor: visual
+---
+
+```{r}
+#| label: setup-packages
+#| output: false
+
+# Check and install required packages
+required_packages <- c(
+  'tidyverse',
+  'here',
+  'glue',
+  'flextable',
+  'ggplot2',
+  'haven',
+  'modelsummary',
+  'ivreg',
+  'labelled',
+  'fixest',
+  'AER'
+)
+
+missing_packages <- required_packages[
+  !required_packages %in% rownames(installed.packages())
+]
+
+if (length(missing_packages) > 0) {
+  message(
+    "Installing missing packages:",
+    paste(missing_packages, collapse = ", "),
+    "\n"
+  )
+  install.packages(missing_packages)
+}
+
+lapply(required_packages, library, character.only = TRUE)
+
+message('All packages loaded successfully!')
+```
+
+```{r}
+#| label: q1-data
+
+q1_df <- read_dta(here::here('q1','BCHHS_data.dta')) %>%
+  mutate(
+    lnearn = log(earning),
+    agesq = age*age/100
+  )
+```
+
+## Question 1
+
+### (a)
+
+```{r}
+#| label: q1-a
+
+reg_1a_ols <- lm(lnearn ~ highqua + age + agesq, data = q1_df)
+reg_1a_iv <- ivreg(lnearn ~ highqua + age + agesq | twihigh + age + agesq, data = q1_df)
+
+modelsummary(list('OLS' = reg_1a_ols, 'IV' = reg_1a_iv), stars = TRUE)
+```
+
+No discrepancies for the OLS regression, but coefficients for the IV regression is slightly different in magnitude. The difference in $R^2$ is also not too serious.
+
+The coefficient on the constant regressor estimates the average ln(earn) conditional on the variables all take zero value. In reality this subset of the sample unlikely exists, thus contains no significant economic interpretation. The coefficient on the constant is constructed through mechanically fitting the data using the regression models.
+
+### (b)
+
+Interpretation:
+
+The change in log earnings that (causally) associates with 1 additional year of schooling.
+
+### (c)
+
+1.  Higher income families can fund more education and the children are more likely to access higher-income jobs through family connections.
+
+2.  Individuals with innate intellectual abilities tend to stay longer in education, and they would also be more likely to enter more intellectually demanding jobs that pays higher salaries.
+
+Although the specifications for Column (2) and (3) cannot resolve these concerns because they would apply similarily to the twins. However, both endogeneity problems can be resolved if we look at within-pair difference.
+
+**Relevance:**\
+Twins come from the same family and parents which should benefit from similar level of education funding, family job market connections, and genetics associated with innate intellectual abilities.
+
+**Exogeneity:**
+
+Individuals cannot select into twins and the relevant family circumstances. These circumstances should expose to the twins similarly so any deviation from their twins in education should be free from the shared family effects, and as good as random in our context.
+
+### (d)
+
+Standard errors estimated assuming homoskastatastic conditional errors.
+
+```{r}
+#| label: q1-d
+
+modelsummary(list('OLS' = reg_1a_ols, 'IV' = reg_1a_iv), cov = 'HC1', stars = TRUE)
+```
+
+No difference at 3 decimal place accuracy.
+
+### (e)
+
+```{r}
+#| label: q1-e
+
+q1_df_pair <- q1_df %>%
+  pivot_wider(
+    id_cols = family,
+    names_from = twinno,
+    values_from = !c(family, twinno),
+    names_sep = ""
+  ) %>% 
+  
+  mutate(
+    dlnearn = lnearn1 - lnearn2,
+    dhighqua = highqua1 - highqua2,
+    dtwihigh = twihigh1 - twihigh2
+  )
+
+reg_1e_ols <- lm(dlnearn ~ dhighqua - 1, data = q1_df_pair)
+reg_1e_iv <- AER::ivreg(dlnearn ~ dhighqua - 1 | dtwihigh - 1, data = q1_df_pair)
+
+modelsummary(list('OLS' = reg_1e_ols, 'IV' = reg_1e_iv), stars = TRUE)
+```
+
+No discrepancies at 3 decimal places.
+
+### (f)
+
+The IV estimate in (e) is the same as the OLS estimate in (a). Taking the difference removes the endogeneity problem that also affect using the twin's education level as an instrumental variable because they share the common family influence. The difference however looks at how the education deviation from shared family impact influence deviation in earnings.
+
+### (g)
+
+$$
+\begin{aligned}
+\ln wage_{1j} &= \alpha + \beta education_{1j} + \varepsilon_{1j} \\
+\ln wage_{2j} &= \alpha + \beta education_{2j} + \varepsilon_{2j}
+\end{aligned}
+$$
+
+Taking the difference should eliminate $\alpha$ in the equation so we should expect $\alpha = 0$ even if we included a constant term in the difference regression.
+
+```{r}
+#| label: q1-g
+
+reg_1g_ols <- lm(dlnearn ~ dhighqua, data = q1_df_pair)
+reg_1g_iv <- ivreg(dlnearn ~ dhighqua | dtwihigh, data = q1_df_pair)
+
+modelsummary(list('OLS' = reg_1g_ols, 'IV' = reg_1g_iv), stars = TRUE)
+```
+
+The IV estimate is slightly different, but the constant coefficient is not significantly different than 0. This is likely due to the average between Twin 1 and Twin 2 across samples are not exactly 0.
+
+### (h)
+
+```{r}
+#| label: q1-h
+
+modelsummary(list('OLS' = reg_1e_ols, 'IV' = reg_1e_iv), vcov = 'HC1', stars = TRUE)
+```
+
+The standard error increases slightly. Reporting the heteroscedasticity robust standard errors is more preferable because it does not rely on assuming the sample errors are i.i.d.
+
+### (i)
+
+```{r}
+#| label: q1-i
+
+q1_df_pair <- q1_df_pair %>%
+  mutate(awage = abs(earning1 - earning2))
+
+q1_df_pair %>% filter(awage > 60) %>% print(n = Inf)
+
+q1_df_pair_inlier <- q1_df_pair %>% filter(awage < 60)
+
+reg_1i_ols <- lm(dlnearn ~ dhighqua - 1, data = q1_df_pair_inlier)
+reg_1i_iv <- AER::ivreg(dlnearn ~ dhighqua - 1 | dtwihigh - 1, 
+                        data = q1_df_pair_inlier)
+
+modelsummary(list('OLS' = reg_1i_ols, 'IV' = reg_1i_iv), stars = TRUE)
+```
+
+Coefficient magnitude drops more than 1/2 and it is not even significant at 10% level.
+
+### (j)
+
+The finding suggests that the outliers contribute considerably to the effect reported in (e). Checking the 4 outlier pairs, they do not have drastically different education levels, so that it is reasonable to drop them since the difference in earnings is unlikely due to the education difference, especially considering the moderate magnitude of education effect across the samples.
+
+## Question 2
+
+```{r}
+#| label: q2-data
+#| eval: false
+
+q2_df <- read_dta(here::here('q2','timss-canada-1995-pop1.dta'))
+```
+
+### (a)
+
+Age at a level of schooling can be endogenous because parents might defer schooling so that the child is more mature and can perform better, or that students that do not perform well might repeat a grade.
+
+The assigned relative age measures the months between the birth-month and the school enrolment cut-off month which the pupil should have been enrolled.
+
+It is arguably exogenous because the birth-month of a child is most likely as good as random with respect to academic performances, i.e., birth month should not impact a child's academic ability, and parents unlikely to target birth-months.
+
+Relative age is relevant because pupils born in months away from the cut-off month should tend to be older.
+
+### (b)
+
+```{r}
+#| label: q2-b
+
+reg_2b_ols <- lm(
+  formula = math_score ~ 
+    age + grade + female + mother_native + father_native + both_parents + 
+    calculator + computer + books100 +
+    hh_size + rural, 
+  data = q2_df
+)
+
+reg_2b_iv <- ivreg(
+  formula = math_score ~ 
+    age + grade + female + mother_native + father_native + both_parents + 
+    calculator + computer + books100 +
+    hh_size + rural | 
+    
+    grade + female + mother_native + father_native + both_parents + 
+    calculator + computer + books100 + hh_size + rural + r_age, 
+  data = q2_df
+)
+
+reg_2b_wls <- lm(
+  formula = math_score ~ 
+    age + grade + female + mother_native + father_native + both_parents + 
+    calculator + computer + books100 +
+    hh_size + rural, 
+  data = q2_df
+)
+```
